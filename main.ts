@@ -279,22 +279,29 @@ function flipState(v) {
 }
 
 // E-slice edges (ep 8..11) positions among 12 slots: 0..494.
+// Ranked mirrored so 0 means the E-edges are in the E-slice (positions
+// 8,9,10,11, the solved state) — that is the phase-1 (G1) target.
 function sliceEncode(s) {
   const pos = [];
   for (let i = 0; i < 12; i++) if (s.ep[i] >= 8) pos.push(i);
-  return comb(pos[0], 1) + comb(pos[1], 2) + comb(pos[2], 3) + comb(pos[3], 4);
+  const q0 = 11 - pos[3];
+  const q1 = 11 - pos[2];
+  const q2 = 11 - pos[1];
+  const q3 = 11 - pos[0];
+  return comb(q0, 1) + comb(q1, 2) + comb(q2, 3) + comb(q3, 4);
 }
 
 function sliceState(v) {
   const s = identityState();
-  const pos = [];
+  const q = [];
   let rest = v;
   for (let k = 4; k >= 1; k--) {
     let p = k - 1;
     while (comb(p + 1, k) <= rest) p++;
-    pos.unshift(p);
+    q.unshift(p);
     rest -= comb(p, k);
   }
+  const pos = [11 - q[3], 11 - q[2], 11 - q[1], 11 - q[0]];
   const others = [];
   for (let i = 0; i < 12; i++) if (!pos.includes(i)) others.push(i);
   const ep = new Array(12);
@@ -366,6 +373,19 @@ const CPERM_T = buildCoordTable(40320, cpermState, cpermEncode, G1_MOVES);
 const EPERM_T = buildCoordTable(40320, epermState, epermEncode, G1_MOVES);
 const SPERM_T = buildCoordTable(24, spermState, spermEncode, G1_MOVES);
 
+// Flattened copies (index move*size + coord) for the hot search loops.
+function flattenTable(tabs, size) {
+  const out = new Uint16Array(tabs.length * size);
+  for (let i = 0; i < tabs.length; i++) out.set(tabs[i], i * size);
+  return out;
+}
+const TWIST_TF = flattenTable(TWIST_T, 2187);
+const FLIP_TF = flattenTable(FLIP_T, 2048);
+const SLICE_TF = flattenTable(SLICE_T, 495);
+const CPERM_TF = flattenTable(CPERM_T, 40320);
+const EPERM_TF = flattenTable(EPERM_T, 40320);
+const SPERM_TF = flattenTable(SPERM_T, 24);
+
 // ---- pruning tables (BFS from solved, one per coordinate) -----------------
 function buildPruneTable(size, tabs) {
   const dist = new Int8Array(size).fill(-1);
@@ -402,28 +422,28 @@ function makeBudget(maxNodes) {
 }
 
 // Phase 1: enumerate solutions of exactly `depth` moves (twist/flip/slice -> 0).
-// Collects up to `cap` solutions into sols.
-function phase1Collect(tw, fl, sl, depth, lastFace, path, sols, cap, budget) {
+// Collects up to `cap` solutions into sols. path is a scratch array, pathLen
+// the number of moves currently in it.
+function phase1Collect(tw, fl, sl, depth, lastFace, path, pathLen, sols, cap, budget) {
   if (sols.length >= cap || budget.nodes >= budget.max) return;
   if (Math.max(TWIST_P[tw], FLIP_P[fl], SLICE_P[sl]) > depth) return;
   if (depth === 0) {
-    sols.push(path.slice());
+    sols.push(path.slice(0, pathLen));
     return;
   }
   budget.nodes++;
   for (let m = 0; m < 18; m++) {
     const f = (m / 3) | 0;
     if (f === lastFace) continue;
-    path.push(m);
-    phase1Collect(TWIST_T[m][tw], FLIP_T[m][fl], SLICE_T[m][sl], depth - 1, f, path, sols, cap, budget);
-    path.pop();
+    path[pathLen] = m;
+    phase1Collect(TWIST_TF[m * 2187 + tw], FLIP_TF[m * 2048 + fl], SLICE_TF[m * 495 + sl], depth - 1, f, path, pathLen + 1, sols, cap, budget);
     if (sols.length >= cap || budget.nodes >= budget.max) return;
   }
 }
 
 // Phase 2: depth-first search for a solution within `depth` G1 moves.
-// Returns true and leaves the moves in path when found.
-function phase2DFS(cp, ep, sp, depth, lastFace, path, budget) {
+// Returns true when found; the moves are path[0..depth-1].
+function phase2DFS(cp, ep, sp, depth, lastFace, path, pathLen, budget) {
   if (budget.nodes >= budget.max) return false;
   if (Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]) > depth) return false;
   if (depth === 0) return true;
@@ -432,9 +452,8 @@ function phase2DFS(cp, ep, sp, depth, lastFace, path, budget) {
     const m = G1_MOVES[mi];
     const f = (m / 3) | 0;
     if (f === lastFace) continue;
-    path.push(m);
-    if (phase2DFS(CPERM_T[mi][cp], EPERM_T[mi][ep], SPERM_T[mi][sp], depth - 1, f, path, budget)) return true;
-    path.pop();
+    path[pathLen] = m;
+    if (phase2DFS(CPERM_TF[mi * 40320 + cp], EPERM_TF[mi * 40320 + ep], SPERM_TF[mi * 24 + sp], depth - 1, f, path, pathLen + 1, budget)) return true;
     if (budget.nodes >= budget.max) return false;
   }
   return false;
@@ -445,7 +464,7 @@ function phase2Solve(cp, ep, sp, maxLen, budget) {
   const h0 = Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]);
   for (let d = h0; d <= maxLen; d++) {
     const path = [];
-    if (phase2DFS(cp, ep, sp, d, -1, path, budget)) return path;
+    if (phase2DFS(cp, ep, sp, d, -1, path, 0, budget)) return path.slice(0, d);
     if (budget.nodes >= budget.max) return null;
   }
   return null;
@@ -466,30 +485,40 @@ function solveCube(state, budget) {
   ) return [];
   const h1 = Math.max(TWIST_P[tw0], FLIP_P[fl0], SLICE_P[sl0]);
   let best = null;
-  let successD1 = -1;
+  const savedMax = budget.max;
   for (let d1 = h1; d1 <= 12; d1++) {
-    if (budget.nodes >= budget.max) break;
+    if (budget.nodes >= savedMax) break;
+    if (best && best.length <= 19) break;
+    // Phase 1: collect a few solutions at this depth (node-capped).
+    budget.max = Math.min(savedMax, budget.nodes + 500000);
     const sols = [];
-    phase1Collect(tw0, fl0, sl0, d1, -1, [], sols, 120, budget);
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 12, budget);
+    budget.max = savedMax;
     if (sols.length === 0) continue;
+    // Deduplicate by phase-2 state, cheapest lower bound first.
+    const seen = new Map();
     for (const s1 of sols) {
-      if (budget.nodes >= budget.max) break;
       const st = cloneState(state);
       for (const m of s1) applyMoveState(st, m);
       const cp = cpermEncode(st);
       const ep = epermEncode(st);
       const sp = spermEncode(st);
-      const h2 = Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]);
-      if (best && d1 + h2 >= best.length) continue;
-      const s2 = phase2Solve(cp, ep, sp, best ? best.length - 1 - d1 : 20, budget);
-      if (s2) {
-        const total = s1.concat(s2);
-        if (!best || total.length < best.length) best = total;
+      const key = cp * 967680 + ep * 24 + sp;
+      if (!seen.has(key)) {
+        seen.set(key, { s1, cp, ep, sp, h2: Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]) });
       }
     }
-    if (best) {
-      if (successD1 < 0) successD1 = d1;
-      if (best.length <= 18 || d1 - successD1 >= 1) return best;
+    const cands = [...seen.values()].sort((a, b) => a.h2 - b.h2);
+    for (const c of cands) {
+      if (budget.nodes >= savedMax) break;
+      if (best && d1 + c.h2 >= best.length) continue;
+      budget.max = Math.min(savedMax, budget.nodes + 100000);
+      const s2 = phase2Solve(c.cp, c.ep, c.sp, best ? best.length - 1 - d1 : 12, budget);
+      budget.max = savedMax;
+      if (s2) {
+        const total = c.s1.concat(s2);
+        if (!best || total.length < best.length) best = total;
+      }
     }
   }
   if (best) return best;
@@ -498,7 +527,7 @@ function solveCube(state, budget) {
   const big = makeBudget(1000000000);
   for (let d1 = h1; d1 <= 12; d1++) {
     const sols = [];
-    phase1Collect(tw0, fl0, sl0, d1, -1, [], sols, 1, big);
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 1, big);
     if (sols.length === 0) continue;
     const st = cloneState(state);
     for (const m of sols[0]) applyMoveState(st, m);
@@ -516,7 +545,7 @@ const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 // Fixed node budget for the whole set (10 cubes); leftover rolls forward.
-const TOTAL_BUDGET = 6000000;
+const TOTAL_BUDGET = 12000000;
 const PER_CUBE_CAP = 1500000;
 
 function main() {
