@@ -539,26 +539,33 @@ function solveCube(state, budget) {
   const h1 = dist1(tw0, fl0, sl0);
   const savedMax = budget.max;
   let best = null;
-  // Stage 1: first valid solution, fast (first phase-1 solution at minimal
-  // depth, then first phase-2 solution within the remaining length).
-  for (let d1 = h1; d1 <= 12; d1++) {
+  // Stage 1: first valid solution (up to 12 phase-1 solutions per depth,
+  // each tried with phase2First capped at 12 so a failure proof stays cheap).
+  for (let d1 = h1; d1 <= 12 && !best; d1++) {
     if (budget.nodes >= savedMax) break;
-    budget.max = Math.min(savedMax, budget.nodes + 1500000);
+    budget.max = Math.min(savedMax, budget.nodes + 500000);
     const sols = [];
-    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 1, budget);
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 12, budget);
     budget.max = savedMax;
     if (sols.length === 0) continue;
-    const st = cloneState(state);
-    for (const m of sols[0]) applyMoveState(st, m);
-    budget.max = Math.min(savedMax, budget.nodes + 500000);
-    const s2 = phase2First(cpermEncode(st), epermEncode(st), spermEncode(st), 22 - d1, budget);
-    budget.max = savedMax;
-    if (s2) {
-      best = sols[0].concat(s2);
-      break;
+    const seen = new Set();
+    for (const s1 of sols) {
+      const st = cloneState(state);
+      for (const m of s1) applyMoveState(st, m);
+      const cp = cpermEncode(st), ep = epermEncode(st), sp = spermEncode(st);
+      const key = cp * 967680 + ep * 24 + sp;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const h2 = Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]);
+      if (d1 + h2 > 22) continue;
+      budget.max = Math.min(savedMax, budget.nodes + 200000);
+      const s2 = phase2First(cp, ep, sp, Math.min(22 - d1, 12), budget);
+      budget.max = savedMax;
+      if (s2) { best = s1.concat(s2); break; }
     }
   }
-  // Stage 2: improve while budget remains (stop at 19 moves).
+  // Stage 2: improve while budget remains (stop at 19 moves). Phase-2 is
+  // solved minimally (phase2Solve) with its length capped at 12.
   for (let d1 = h1; d1 <= 12; d1++) {
     if (budget.nodes >= savedMax) break;
     if (best && best.length <= 19) break;
@@ -583,8 +590,10 @@ function solveCube(state, budget) {
     for (const c of cands) {
       if (budget.nodes >= savedMax) break;
       if (best && d1 + c.h2 >= best.length) continue;
-      budget.max = Math.min(savedMax, budget.nodes + 100000);
-      const s2 = phase2Solve(c.cp, c.ep, c.sp, best ? best.length - 1 - d1 : 12, budget);
+      const lim = Math.min(best ? best.length - 1 - d1 : 12, 12);
+      if (lim < c.h2) continue;
+      budget.max = Math.min(savedMax, budget.nodes + 200000);
+      const s2 = phase2Solve(c.cp, c.ep, c.sp, lim, budget);
       budget.max = savedMax;
       if (s2) {
         const total = c.s1.concat(s2);
