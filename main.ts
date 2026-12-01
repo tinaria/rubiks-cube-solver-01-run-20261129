@@ -545,7 +545,7 @@ function solveCube(state, budget) {
     if (budget.nodes >= savedMax) break;
     budget.max = Math.min(savedMax, budget.nodes + 500000);
     const sols = [];
-    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 12, budget);
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 50, budget);
     budget.max = savedMax;
     if (sols.length === 0) continue;
     const seen = new Set();
@@ -566,12 +566,12 @@ function solveCube(state, budget) {
   }
   // Stage 2: improve while budget remains (stop at 19 moves). Phase-2 is
   // solved minimally (phase2Solve) with its length capped at 12.
-  for (let d1 = h1; d1 <= 12; d1++) {
+  for (let d1 = h1; d1 <= 13; d1++) {
     if (budget.nodes >= savedMax) break;
     if (best && best.length <= 19) break;
     budget.max = Math.min(savedMax, budget.nodes + 500000);
     const sols = [];
-    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 12, budget);
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 50, budget);
     budget.max = savedMax;
     if (sols.length === 0) continue;
     const seen = new Map();
