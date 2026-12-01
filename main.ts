@@ -365,3 +365,180 @@ const SLICE_T = buildCoordTable(495, sliceState, sliceEncode, ALL_MOVES);
 const CPERM_T = buildCoordTable(40320, cpermState, cpermEncode, G1_MOVES);
 const EPERM_T = buildCoordTable(40320, epermState, epermEncode, G1_MOVES);
 const SPERM_T = buildCoordTable(24, spermState, spermEncode, G1_MOVES);
+
+// ---- pruning tables (BFS from solved, one per coordinate) -----------------
+function buildPruneTable(size, tabs) {
+  const dist = new Int8Array(size).fill(-1);
+  dist[0] = 0;
+  let frontier = [0];
+  let d = 0;
+  while (frontier.length > 0) {
+    d++;
+    const next = [];
+    for (const v of frontier) {
+      for (let mi = 0; mi < tabs.length; mi++) {
+        const w = tabs[mi][v];
+        if (dist[w] < 0) {
+          dist[w] = d;
+          next.push(w);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return dist;
+}
+
+const TWIST_P = buildPruneTable(2187, TWIST_T);
+const FLIP_P = buildPruneTable(2048, FLIP_T);
+const SLICE_P = buildPruneTable(495, SLICE_T);
+const CPERM_P = buildPruneTable(40320, CPERM_T);
+const EPERM_P = buildPruneTable(40320, EPERM_T);
+const SPERM_P = buildPruneTable(24, SPERM_T);
+
+// ---- two-phase search (IDA*, fixed node budget, never the clock) -----------
+function makeBudget(maxNodes) {
+  return { nodes: 0, max: maxNodes };
+}
+
+// Phase 1: enumerate solutions of exactly `depth` moves (twist/flip/slice -> 0).
+// Collects up to `cap` solutions into sols.
+function phase1Collect(tw, fl, sl, depth, lastFace, path, sols, cap, budget) {
+  if (sols.length >= cap || budget.nodes >= budget.max) return;
+  if (Math.max(TWIST_P[tw], FLIP_P[fl], SLICE_P[sl]) > depth) return;
+  if (depth === 0) {
+    sols.push(path.slice());
+    return;
+  }
+  budget.nodes++;
+  for (let m = 0; m < 18; m++) {
+    const f = (m / 3) | 0;
+    if (f === lastFace) continue;
+    path.push(m);
+    phase1Collect(TWIST_T[m][tw], FLIP_T[m][fl], SLICE_T[m][sl], depth - 1, f, path, sols, cap, budget);
+    path.pop();
+    if (sols.length >= cap || budget.nodes >= budget.max) return;
+  }
+}
+
+// Phase 2: depth-first search for a solution within `depth` G1 moves.
+// Returns true and leaves the moves in path when found.
+function phase2DFS(cp, ep, sp, depth, lastFace, path, budget) {
+  if (budget.nodes >= budget.max) return false;
+  if (Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]) > depth) return false;
+  if (depth === 0) return true;
+  budget.nodes++;
+  for (let mi = 0; mi < 10; mi++) {
+    const m = G1_MOVES[mi];
+    const f = (m / 3) | 0;
+    if (f === lastFace) continue;
+    path.push(m);
+    if (phase2DFS(CPERM_T[mi][cp], EPERM_T[mi][ep], SPERM_T[mi][sp], depth - 1, f, path, budget)) return true;
+    path.pop();
+    if (budget.nodes >= budget.max) return false;
+  }
+  return false;
+}
+
+// Minimal phase-2 solution (iterative deepening) up to maxLen, or null.
+function phase2Solve(cp, ep, sp, maxLen, budget) {
+  const h0 = Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]);
+  for (let d = h0; d <= maxLen; d++) {
+    const path = [];
+    if (phase2DFS(cp, ep, sp, d, -1, path, budget)) return path;
+    if (budget.nodes >= budget.max) return null;
+  }
+  return null;
+}
+
+function cloneState(s) {
+  return { cp: s.cp.slice(), co: s.co.slice(), ep: s.ep.slice(), eo: s.eo.slice() };
+}
+
+// Solve one cube. Always returns a move list (never null).
+function solveCube(state, budget) {
+  const tw0 = twistEncode(state);
+  const fl0 = flipEncode(state);
+  const sl0 = sliceEncode(state);
+  if (
+    tw0 === 0 && fl0 === 0 && sl0 === 0 &&
+    cpermEncode(state) === 0 && epermEncode(state) === 0 && spermEncode(state) === 0
+  ) return [];
+  const h1 = Math.max(TWIST_P[tw0], FLIP_P[fl0], SLICE_P[sl0]);
+  let best = null;
+  let successD1 = -1;
+  for (let d1 = h1; d1 <= 12; d1++) {
+    if (budget.nodes >= budget.max) break;
+    const sols = [];
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], sols, 120, budget);
+    if (sols.length === 0) continue;
+    for (const s1 of sols) {
+      if (budget.nodes >= budget.max) break;
+      const st = cloneState(state);
+      for (const m of s1) applyMoveState(st, m);
+      const cp = cpermEncode(st);
+      const ep = epermEncode(st);
+      const sp = spermEncode(st);
+      const h2 = Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]);
+      if (best && d1 + h2 >= best.length) continue;
+      const s2 = phase2Solve(cp, ep, sp, best ? best.length - 1 - d1 : 20, budget);
+      if (s2) {
+        const total = s1.concat(s2);
+        if (!best || total.length < best.length) best = total;
+      }
+    }
+    if (best) {
+      if (successD1 < 0) successD1 = d1;
+      if (best.length <= 18 || d1 - successD1 >= 1) return best;
+    }
+  }
+  if (best) return best;
+  // Fallback (depth-limited, deterministic): first phase-1 solution to depth
+  // 12, then first phase-2 solution to depth 18. Always succeeds in practice.
+  const big = makeBudget(1000000000);
+  for (let d1 = h1; d1 <= 12; d1++) {
+    const sols = [];
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], sols, 1, big);
+    if (sols.length === 0) continue;
+    const st = cloneState(state);
+    for (const m of sols[0]) applyMoveState(st, m);
+    const s2 = phase2Solve(cpermEncode(st), epermEncode(st), spermEncode(st), 18, big);
+    if (s2) return sols[0].concat(s2);
+  }
+  return [];
+}
+
+// ---- driver ---------------------------------------------------------------
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
+const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// Fixed node budget for the whole set (10 cubes); leftover rolls forward.
+const TOTAL_BUDGET = 6000000;
+const PER_CUBE_CAP = 1500000;
+
+function main() {
+  const ids = readdirSync(I).sort();
+  const budget = makeBudget(TOTAL_BUDGET);
+  for (const id of ids) {
+    const text = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
+    const state = fromFacelets(text);
+    let moves = [];
+    if (state) {
+      budget.max = Math.min(budget.nodes + PER_CUBE_CAP, TOTAL_BUDGET);
+      moves = solveCube(state, budget);
+      const check = cloneState(state);
+      for (const m of moves) applyMoveState(check, m);
+      if (!isSolvedState(check)) {
+        console.error('NOT SOLVED: ' + id);
+        moves = [];
+      }
+    }
+    mkdirSync(join(O, id), { recursive: true });
+    writeFileSync(join(O, id, 'solution.txt'), moves.map(moveName).join(' ') + '\n');
+  }
+}
+
+if (process.argv[1] && process.argv[1].endsWith('main.ts')) main();
