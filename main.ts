@@ -565,16 +565,16 @@ function solveCube(state, budget) {
     }
   }
   if (best) return best;
-  // Fallback (depth-limited, deterministic): first phase-1 solution to depth
-  // 12, then first phase-2 solution to depth 18. Always succeeds in practice.
-  const big = makeBudget(1000000000);
+  // Fallback (bounded, deterministic): first phase-1 solution to depth 12,
+  // then first phase-2 solution to depth 18. Always succeeds in practice.
+  const big = makeBudget(2000000);
   for (let d1 = h1; d1 <= 12; d1++) {
     const sols = [];
     phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 1, big);
     if (sols.length === 0) continue;
     const st = cloneState(state);
     for (const m of sols[0]) applyMoveState(st, m);
-    const s2 = phase2Solve(cpermEncode(st), epermEncode(st), spermEncode(st), 18, big);
+    const s2 = phase2First(cpermEncode(st), epermEncode(st), spermEncode(st), 18, big);
     if (s2) return sols[0].concat(s2);
   }
   return [];
@@ -588,8 +588,8 @@ const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 // Fixed node budget for the whole set (10 cubes); leftover rolls forward.
-const TOTAL_BUDGET = 12000000;
-const PER_CUBE_CAP = 1500000;
+const TOTAL_BUDGET = 25000000;
+const PER_CUBE_CAP = 3000000;
 
 function main() {
   const ids = readdirSync(I).sort();
