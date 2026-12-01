@@ -416,6 +416,34 @@ const CPERM_P = buildPruneTable(40320, CPERM_T);
 const EPERM_P = buildPruneTable(40320, EPERM_T);
 const SPERM_P = buildPruneTable(24, SPERM_T);
 
+// ---- combined phase-1 pruning tables (slice+twist, slice+flip) -------------
+// dist1 = max(SLICE_TWIST[tw*495+sl], SLICE_FLIP[fl*495+sl]) is a much
+// tighter phase-1 lower bound than the three separate tables (it is still
+// admissible: each table is the exact distance in a relaxed subspace).
+// Built once at runtime by BFS (~2 MB of RAM); never stored in the repo.
+function buildCombinedPrune(sizeA, sizeB, flatA, flatB) {
+  const size = sizeA * sizeB;
+  const dist = new Uint8Array(size).fill(255);
+  dist[0] = 0;
+  let done = 1;
+  for (let depth = 0; done < size; depth++) {
+    for (let i = 0; i < size; i++) {
+      if (dist[i] !== depth) continue;
+      const a = (i / sizeB) | 0, b = i % sizeB;
+      for (let m = 0; m < 18; m++) {
+        const j = flatA[m * sizeA + a] * sizeB + flatB[m * sizeB + b];
+        if (dist[j] === 255) { dist[j] = depth + 1; done++; }
+      }
+    }
+  }
+  return dist;
+}
+const SLICE_TWIST = buildCombinedPrune(2187, 495, TWIST_TF, SLICE_TF);
+const SLICE_FLIP = buildCombinedPrune(2048, 495, FLIP_TF, SLICE_TF);
+function dist1(tw, fl, sl) {
+  return Math.max(SLICE_TWIST[tw * 495 + sl], SLICE_FLIP[fl * 495 + sl]);
+}
+
 // ---- two-phase search (IDA*, fixed node budget, never the clock) -----------
 function makeBudget(maxNodes) {
   return { nodes: 0, max: maxNodes };
@@ -426,7 +454,7 @@ function makeBudget(maxNodes) {
 // the number of moves currently in it.
 function phase1Collect(tw, fl, sl, depth, lastFace, path, pathLen, sols, cap, budget) {
   if (sols.length >= cap || budget.nodes >= budget.max) return;
-  if (Math.max(TWIST_P[tw], FLIP_P[fl], SLICE_P[sl]) > depth) return;
+  if (dist1(tw, fl, sl) > depth) return;
   if (depth === 0) {
     sols.push(path.slice(0, pathLen));
     return;
@@ -508,7 +536,7 @@ function solveCube(state, budget) {
     tw0 === 0 && fl0 === 0 && sl0 === 0 &&
     cpermEncode(state) === 0 && epermEncode(state) === 0 && spermEncode(state) === 0
   ) return [];
-  const h1 = Math.max(TWIST_P[tw0], FLIP_P[fl0], SLICE_P[sl0]);
+  const h1 = dist1(tw0, fl0, sl0);
   const savedMax = budget.max;
   let best = null;
   // Stage 1: first valid solution, fast (first phase-1 solution at minimal
