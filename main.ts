@@ -337,9 +337,9 @@ function applySeq(cube, seq) {
 }
 // Node budgets (work, never the clock): fixed counts, so runs are deterministic.
 const PER_CUBE_NODES = 8000000;
-const P1_CAP = 2000000;
+const P1_CAP = 3000000;
 const P2_CAP = 1200000;
-const COLLECT1 = 150;
+const COLLECT1 = 300;
 const COLLECT2 = 60;
 let NODES = 0;
 function getNodes() { return NODES; }
@@ -435,7 +435,7 @@ function solveCube(cube) {
   const sols = [];
   collectPhase1(cube, 0, 12, P1_CAP, COLLECT1, sols);
   best = attemptAll(sols, startNodes, best);
-  if (NODES - startNodes < PER_CUBE_NODES && (!best || best.total > 20)) {
+  if (NODES - startNodes < PER_CUBE_NODES && (!best || best.total > 19)) {
     const sols2 = [];
     collectPhase1(cube, 13, 13, P1_CAP, COLLECT2, sols2);
     best = attemptAll(sols2, startNodes, best);
