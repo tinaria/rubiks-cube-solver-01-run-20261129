@@ -470,6 +470,31 @@ function phase2Solve(cp, ep, sp, maxLen, budget) {
   return null;
 }
 
+// First phase-2 solution within `limit` moves (single DFS, no minimality
+// proof; stops as soon as the state is solved). Fast; used to secure a
+// valid solution before optimising it.
+function phase2First(cp, ep, sp, limit, budget) {
+  const path = [];
+  function dfs(cp, ep, sp, depth, lastFace) {
+    if (cp === 0 && ep === 0 && sp === 0) return true;
+    if (depth === 0 || budget.nodes >= budget.max) return false;
+    if (Math.max(CPERM_P[cp], EPERM_P[ep], SPERM_P[sp]) > depth) return false;
+    budget.nodes++;
+    for (let mi = 0; mi < 10; mi++) {
+      const m = G1_MOVES[mi];
+      const f = (m / 3) | 0;
+      if (f === lastFace) continue;
+      path.push(m);
+      if (dfs(CPERM_TF[mi * 40320 + cp], EPERM_TF[mi * 40320 + ep], SPERM_TF[mi * 24 + sp], depth - 1, f)) return true;
+      path.pop();
+      if (budget.nodes >= budget.max) return false;
+    }
+    return false;
+  }
+  if (dfs(cp, ep, sp, limit, -1)) return path;
+  return null;
+}
+
 function cloneState(s) {
   return { cp: s.cp.slice(), co: s.co.slice(), ep: s.ep.slice(), eo: s.eo.slice() };
 }
@@ -484,18 +509,36 @@ function solveCube(state, budget) {
     cpermEncode(state) === 0 && epermEncode(state) === 0 && spermEncode(state) === 0
   ) return [];
   const h1 = Math.max(TWIST_P[tw0], FLIP_P[fl0], SLICE_P[sl0]);
-  let best = null;
   const savedMax = budget.max;
+  let best = null;
+  // Stage 1: first valid solution, fast (first phase-1 solution at minimal
+  // depth, then first phase-2 solution within the remaining length).
+  for (let d1 = h1; d1 <= 12; d1++) {
+    if (budget.nodes >= savedMax) break;
+    budget.max = Math.min(savedMax, budget.nodes + 1500000);
+    const sols = [];
+    phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 1, budget);
+    budget.max = savedMax;
+    if (sols.length === 0) continue;
+    const st = cloneState(state);
+    for (const m of sols[0]) applyMoveState(st, m);
+    budget.max = Math.min(savedMax, budget.nodes + 500000);
+    const s2 = phase2First(cpermEncode(st), epermEncode(st), spermEncode(st), 22 - d1, budget);
+    budget.max = savedMax;
+    if (s2) {
+      best = sols[0].concat(s2);
+      break;
+    }
+  }
+  // Stage 2: improve while budget remains (stop at 19 moves).
   for (let d1 = h1; d1 <= 12; d1++) {
     if (budget.nodes >= savedMax) break;
     if (best && best.length <= 19) break;
-    // Phase 1: collect a few solutions at this depth (node-capped).
     budget.max = Math.min(savedMax, budget.nodes + 500000);
     const sols = [];
     phase1Collect(tw0, fl0, sl0, d1, -1, [], 0, sols, 12, budget);
     budget.max = savedMax;
     if (sols.length === 0) continue;
-    // Deduplicate by phase-2 state, cheapest lower bound first.
     const seen = new Map();
     for (const s1 of sols) {
       const st = cloneState(state);
