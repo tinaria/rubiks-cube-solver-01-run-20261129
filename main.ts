@@ -294,6 +294,11 @@ const EP_PRUN = bfsSingle(40320, EPM, 10, 0);
 const SP_PRUN = bfsSingle(24, SPM, 10, 0);
 const C1_PRUN = bfsComb(CPARF, 0);
 const C2_PRUN = bfsComb(EPARF, U2F_SOLVED);
+// Deeper combined phase-2 tables: slice-perm x corner-perm and slice-perm x UD-edge-perm.
+// The cubejs-style tables above leave h2 ~8 below the true phase-2 depth on hard
+// cubes (measured on i002); these two close most of that gap.
+const SP_CP_PRUN = bfsPair(24, 40320, SPM, CPM, 10, 0, 0);
+const SP_EP_PRUN = bfsPair(24, 40320, SPM, EPM, 10, 0, 0);
 
 // ---------- heuristics ----------
 function h1(tw, fl, sl) {
@@ -311,6 +316,10 @@ function h2(cp, ep, sp, u2d, u2f, cpar, epar) {
   if (c1 > h) h = c1;
   const c2 = C2_PRUN[(sp * 70 + u2f) * 2 + epar];
   if (c2 > h) h = c2;
+  const sc = SP_CP_PRUN[sp * 40320 + cp];
+  if (sc > h) h = sc;
+  const se = SP_EP_PRUN[sp * 40320 + ep];
+  if (se > h) h = se;
   return h;
 }
 // Apply a move list to a cubie state, return the new state.
@@ -327,12 +336,13 @@ function applySeq(cube, seq) {
   return { cp, co, ep, eo };
 }
 // Node budgets (work, never the clock): fixed counts, so runs are deterministic.
-const PER_CUBE_NODES = 3000000;
-const P1_CAP = 1000000;
-const P2_CAP = 400000;
-const COLLECT1 = 60;
-const COLLECT2 = 40;
+const PER_CUBE_NODES = 8000000;
+const P1_CAP = 2000000;
+const P2_CAP = 1200000;
+const COLLECT1 = 150;
+const COLLECT2 = 60;
 let NODES = 0;
+function getNodes() { return NODES; }
 // Phase 1: IDA* into the subgroup H (twist=0, flip=0, slice solved). Collects
 // solutions {moves, phase-2 coords, h2} with d1 in [fromD, maxD1].
 function collectPhase1(cube, fromD, maxD1, nodeCap, collectCap, sols) {
@@ -405,6 +415,7 @@ function solvePhase2(sol, d2max, nodeCap) {
   return null;
 }
 function attemptAll(sols, startNodes, best) {
+  sols.sort((a, b) => (a.moves.length + a.h2) - (b.moves.length + b.h2));
   for (const sol of sols) {
     if (NODES - startNodes >= PER_CUBE_NODES) break;
     if (best && sol.moves.length + sol.h2 >= best.total) continue;
@@ -453,4 +464,4 @@ function main() {
   }
 }
 if (process.argv[1] && process.argv[1].endsWith('main.ts')) main();
-export { fromFacelets, applySeq, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, u2dOf, u2fOf, parityOf, TW, FL, SL, CPM, EPM, SPM, CBM, TW_SL_PRUN, FL_SL_PRUN, CP_PRUN, EP_PRUN, SP_PRUN, C1_PRUN, C2_PRUN, SLICE_SOLVED, U2F_SOLVED, solveCube, h1, h2, P2, CPARF, EPARF };
+export { fromFacelets, applySeq, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, u2dOf, u2fOf, parityOf, TW, FL, SL, CPM, EPM, SPM, CBM, TW_SL_PRUN, FL_SL_PRUN, CP_PRUN, EP_PRUN, SP_PRUN, C1_PRUN, C2_PRUN, SP_CP_PRUN, SP_EP_PRUN, SLICE_SOLVED, U2F_SOLVED, solveCube, h1, h2, P2, CPARF, EPARF, collectPhase1, solvePhase2, getNodes };
