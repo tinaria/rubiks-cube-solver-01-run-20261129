@@ -140,14 +140,18 @@ function isSolvedState(s) {
 
 // ---- facelets (Kociemba order U,R,F,D,L,B) -------------------------------
 // Corner facelets: [U/D facelet, then the other two in clockwise order].
+// Computed from the published net layout (face, number) so no literal can be mistyped.
+const f = (face, n) => 9 * FACES.indexOf(face) + n - 1;
 const CF = [
-  [8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11],
-  [29, 26, 17], [27, 44, 24], [33, 53, 42], [35, 15, 51],
+  [f('U', 9), f('R', 1), f('F', 3)], [f('U', 7), f('F', 1), f('L', 3)],
+  [f('U', 1), f('L', 1), f('B', 3)], [f('U', 3), f('B', 1), f('R', 3)],
+  [f('D', 3), f('F', 9), f('R', 7)], [f('D', 1), f('L', 9), f('F', 7)],
+  [f('D', 7), f('B', 9), f('L', 7)], [f('D', 9), f('R', 9), f('B', 7)],
 ];
 const EF = [
-  [5, 10], [7, 19], [3, 37], [1, 46],
-  [32, 16], [34, 25], [30, 43], [28, 52],
-  [23, 13], [21, 40], [49, 39], [48, 12],
+  [f('U', 6), f('R', 2)], [f('U', 8), f('F', 2)], [f('U', 4), f('L', 2)], [f('U', 2), f('B', 2)],
+  [f('D', 6), f('R', 8)], [f('D', 2), f('F', 8)], [f('D', 4), f('L', 8)], [f('D', 8), f('B', 8)],
+  [f('F', 6), f('R', 4)], [f('F', 4), f('L', 6)], [f('B', 6), f('L', 4)], [f('B', 4), f('R', 6)],
 ];
 const CC = ['URF', 'UFL', 'ULB', 'UBR', 'DFR', 'DLF', 'DBL', 'DRB'];
 const EC = ['UR', 'UF', 'UL', 'UB', 'DR', 'DF', 'DL', 'DB', 'FR', 'FL', 'BL', 'BR'];
