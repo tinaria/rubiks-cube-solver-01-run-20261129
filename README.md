@@ -20,12 +20,17 @@ in both phases, with a fixed node budget per cube (never the wall clock).
   startup. The combined heuristic cuts the phase-1 search ~500× versus
   separate per-coordinate tables.
 - **Phase 2** (inside the subgroup): IDA* over corner/edge/slice
-  permutation with the G1 move set, solved minimally within a length cap
-  of 12 so a failure proof stays cheap.
-- **Strategy**: stage 1 finds a first valid solution fast (up to 50
-  phase-1 solutions per depth, each tried in phase 2); stage 2 improves
-  it while the node budget remains (stops at 19 moves). A bounded
-  fallback always returns a valid solution, so all 10 cubes are answered.
+  permutation with the G1 move set, guided by *combined* pruning tables
+  (`slice+cperm` 24×40320, `slice+eperm` 24×40320,
+  `sliceURtoDFParity` and `sliceURFtoDLFParity` 24×70×2) built by BFS at
+  startup, plus the single-coordinate cperm/eperm/sperm tables. The
+  combined heuristic is what fixes the weak phase-2 lower bound of the
+  previous version.
+- **Strategy**: stage 1 collects up to 300 phase-1 solutions (d1 ≤ 12),
+  sorted by (d1 + phase-2 lower bound) and each tried in phase 2 in
+  that order; stage 2 collects d1 = 13 solutions while the best total
+  is above 19 and node budget remains. A bounded fallback always returns
+  a valid solution, so all 10 cubes are answered.
 - **Verification**: every solution is replayed on the cube and checked
   solved before it is written.
 
@@ -39,14 +44,15 @@ Reads `<input>/i001..i010/cube.txt` (54-letter Kociemba facelet strings)
 and writes `<output>/<id>/solution.txt` (space-separated half-turn-metric
 moves). Two runs produce byte-identical output.
 
-## Measured on the practice set (2026-12-01)
+## Measured on the practice set (2026-12-01, v2)
 
-| | this entry | house baseline two-phase 1.0.0 |
-|---|---|---|
-| score | **599,427** | 564,967 |
-| moves (i001–i010) | 16, 22, 24, 22, 20, 22, 23, 20, 22, 21 (avg 21.2) | 21, 22, 22, 22, 22, 22, 22, 22, 22, 21 (avg 21.8) |
-| wall time (10 cubes) | ~10 s | ~4 s |
-| answered | 10/10 | 10/10 |
+| | this entry (v2) | v1 (submitted) | house baseline two-phase 1.0.0 |
+|---|---|---|---|
+| score | **625,807** | 599,427 | 564,967 |
+| moves (i001–i010) | 16, 21, 22, 21, 20, 20, 22, 19, 22, 21 (avg 20.4) | 16, 22, 24, 22, 20, 22, 23, 20, 22, 21 (avg 21.2) | 21, 22, 22, 22, 22, 22, 22, 22, 22, 21 (avg 21.8) |
+| wall time (10 cubes) | ~5 s (grade-local, slowest of 2 runs) | ~10 s | ~4 s |
+| answered | 10/10 | 10/10 | 10/10 |
 
-Determinism verified: two runs on the practice set are byte-identical.
-Repo size ~113 KB (limit 1 MiB).
+Determinism verified: two runs on the practice set are byte-identical
+(grade-local L1 regrade reproduced byte for byte).
+Repo size ~147 KB (limit 1 MiB).
