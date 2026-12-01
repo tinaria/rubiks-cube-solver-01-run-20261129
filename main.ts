@@ -20,7 +20,7 @@ const EO = [
   [0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1]];
 const CF = [[8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11], [29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51]];
-const EF = [[5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [34, 25], [30, 43], [28, 52], [23, 12], [21, 41], [50, 39], [48, 14]];
+const EF = [[5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [28, 25], [30, 43], [34, 52], [23, 12], [21, 41], [50, 39], [48, 14]];
 const CC = ['URF', 'UFL', 'ULB', 'UBR', 'DFR', 'DLF', 'DBL', 'DRB'];
 const EC = ['UR', 'UF', 'UL', 'UB', 'DR', 'DF', 'DL', 'DB', 'FR', 'FL', 'BL', 'BR'];
 // Facelet string -> cubie state (Kociemba order U,R,F,D,L,B).
@@ -177,16 +177,28 @@ for (let s = 0; s < 495; s++) {
 const P2 = [0, 1, 2, 9, 10, 11, 4, 13, 7, 16];
 const CPARF = [1, 0, 1, 1, 0, 1, 0, 0, 0, 0];
 const EPARF = [1, 0, 1, 1, 0, 1, 1, 1, 1, 1];
+// Full move permutations for the 18 moves (face turn composed k times).
+const CPm = [];
+const EPm = [];
+for (let m = 0; m < 18; m++) {
+  const f = (m / 3) | 0, k = (m % 3) + 1;
+  let cp = [0, 1, 2, 3, 4, 5, 6, 7];
+  let ep = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  for (let r = 0; r < k; r++) {
+    const ocp = cp.slice(), oep = ep.slice();
+    for (let t = 0; t < 8; t++) cp[t] = ocp[CP[f][t]];
+    for (let t = 0; t < 12; t++) ep[t] = oep[EP[f][t]];
+  }
+  CPm.push(cp);
+  EPm.push(ep);
+}
 const CPM = new Int32Array(40320 * 10);
 for (let c = 0; c < 40320; c++) {
   const p = idxToPerm(c, 8);
   for (let mi = 0; mi < 10; mi++) {
-    const m = P2[mi], f = (m / 3) | 0, k = (m % 3) + 1;
-    const p2 = p.slice();
-    for (let r = 0; r < k; r++) {
-      const o = p2.slice();
-      for (let t = 0; t < 8; t++) p2[t] = o[CP[f][t]];
-    }
+    const m = P2[mi];
+    const p2 = new Array(8);
+    for (let t = 0; t < 8; t++) p2[t] = p[CPm[m][t]];
     CPM[c * 10 + mi] = permToIdx(p2);
   }
 }
@@ -194,12 +206,9 @@ const EPM = new Int32Array(40320 * 10);
 for (let e = 0; e < 40320; e++) {
   const p = idxToPerm(e, 8);
   for (let mi = 0; mi < 10; mi++) {
-    const m = P2[mi], f = (m / 3) | 0, k = (m % 3) + 1;
-    const p2 = p.slice();
-    for (let r = 0; r < k; r++) {
-      const o = p2.slice();
-      for (let t = 0; t < 8; t++) p2[t] = o[EP[f][t]];
-    }
+    const m = P2[mi];
+    const p2 = new Array(8);
+    for (let t = 0; t < 8; t++) p2[t] = p[EPm[m][t]];
     EPM[e * 10 + mi] = permToIdx(p2);
   }
 }
@@ -207,12 +216,9 @@ const SPM = new Int32Array(24 * 10);
 for (let s = 0; s < 24; s++) {
   const p = idxToPerm(s, 4);
   for (let mi = 0; mi < 10; mi++) {
-    const m = P2[mi], f = (m / 3) | 0, k = (m % 3) + 1;
-    const p2 = p.slice();
-    for (let r = 0; r < k; r++) {
-      const o = p2.slice();
-      for (let t = 0; t < 4; t++) p2[t] = o[EP[f][t + 8] - 8];
-    }
+    const m = P2[mi];
+    const p2 = new Array(4);
+    for (let t = 0; t < 4; t++) p2[t] = p[EPm[m][t + 8] - 8];
     SPM[s * 10 + mi] = permToIdx(p2);
   }
 }
