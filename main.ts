@@ -592,7 +592,7 @@ function solveCube(state, budget) {
       if (best && d1 + c.h2 >= best.length) continue;
       const lim = Math.min(best ? best.length - 1 - d1 : 12, 12);
       if (lim < c.h2) continue;
-      budget.max = Math.min(savedMax, budget.nodes + 200000);
+      budget.max = Math.min(savedMax, budget.nodes + 600000);
       const s2 = phase2Solve(c.cp, c.ep, c.sp, lim, budget);
       budget.max = savedMax;
       if (s2) {
