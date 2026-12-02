@@ -658,7 +658,7 @@ function solveCubeMulti(cube, useInverse = false) {
 // Inverse stretch: verified 2 Dec on all 10 practice cubes (test-inverse.mjs):
 // all 10 replay-verified, 1 cube improved (i005 19 -> 18 moves), total 198 vs 199.
 // Wall ~34 s for 10 cubes, inside the 60 s budget.
-const USE_INVERSE_STRETCH = true;
+const USE_INVERSE_STRETCH = false;
 
 // ---------- main: single-axis entry point ----------
 // Reads $MAKEFUN_INPUT_DIR/<id>/cube.txt, writes $MAKEFUN_OUTPUT_DIR/<id>/solution.txt.
