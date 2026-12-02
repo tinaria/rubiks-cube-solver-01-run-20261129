@@ -4,6 +4,7 @@
 // Deterministic: fixed node budgets only, no clock, no randomness, no network.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -379,7 +380,6 @@ const SL_MV = buildCoordMove(495, cubeFromSlice, sliceOf, ALL18);
 const CP_MV = buildCoordMove(40320, cubeFromCperm, cpermOf, MOVES2);
 const EP_MV = buildCoordMove(40320, cubeFromEperm, epermOf, MOVES2);
 const SP_MV = buildCoordMove(24, cubeFromSperm, spermOf, MOVES2);
-const C12_MV = buildCoordMove(3360, cubeFromC12, c12Of, MOVES2);
 
 // ---------- BFS pruning tables ----------
 function bfsFlat(size, nMoves, moveTable, start = 0) {
@@ -426,14 +426,17 @@ function bfsPair(sizeA, sizeB, nMoves, moveA, moveB, start = 0) {
   }
   return { table, maxDepth, filled: tail };
 }
-// Solved state's slice coordinate is 494 (slice edges at positions 8..11), so the
-// (twist, slice) / (flip, slice) BFS must start at index 494, not 0.
+// Note on C1/C2 (corner U-side projection, 24*70*2): it is a NON-CLOSED
+// projection of the corner permutation, so it has no valid incremental move
+// table (two states with the same projection can move to different
+// projections). Its correct projection depth never exceeds the CP depth
+// (the projection's min over all preimages is <= the state's own distance),
+// so it adds nothing to h2 beyond CP and is left out of the search.
 const TW_SL = bfsPair(2187, 495, 18, TW_MV, SL_MV, 494);
 const FL_SL = bfsPair(2048, 495, 18, FL_MV, SL_MV, 494);
 const PR_CP = bfsFlat(40320, 10, CP_MV);
 const PR_EP = bfsFlat(40320, 10, EP_MV);
 const PR_SP = bfsFlat(24, 10, SP_MV);
-const PR_C12 = bfsFlat(3360, 10, C12_MV);
 const SP_CP = bfsPair(24, 40320, 10, SP_MV, CP_MV);
 const SP_EP = bfsPair(24, 40320, 10, SP_MV, EP_MV);
 
@@ -443,16 +446,155 @@ function h1FromCoords(t, f, s) {
   const b = FL_SL.table[f * 495 + s];
   return a > b ? a : b;
 }
-function h2FromCoords(cp, ep, sp, c12) {
+function h2FromCoords(cp, ep, sp) {
   let h = PR_CP.table[cp];
   const e = PR_EP.table[ep]; if (e > h) h = e;
   const s = PR_SP.table[sp]; if (s > h) h = s;
-  const c = PR_C12.table[c12]; if (c > h) h = c;
   const sc = SP_CP.table[sp * 40320 + cp]; if (sc > h) h = sc;
   const se = SP_EP.table[sp * 40320 + ep]; if (se > h) h = se;
   return h;
 }
 function h1(cube) { return h1FromCoords(twistOf(cube), flipOf(cube), sliceOf(cube)); }
-function h2(cube) { return h2FromCoords(cpermOf(cube), epermOf(cube), spermOf(cube), c12Of(cube)); }
+function h2(cube) { return h2FromCoords(cpermOf(cube), epermOf(cube), spermOf(cube)); }
 
-export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube, MOVES2, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, cornerParity, edgeParity, cUOf, c12Of, u2dOf, u2fOf, h1, h2, h1FromCoords, h2FromCoords, TW_SL, FL_SL, PR_CP, PR_EP, PR_SP, PR_C12, SP_CP, SP_EP, TW_MV, FL_MV, SL_MV, CP_MV, EP_MV, SP_MV, C12_MV, cubeFromTwist, cubeFromFlip, cubeFromSlice, cubeFromCperm, cubeFromEperm, cubeFromSperm, cubeFromC12 };
+// ---------- Part 3: two-phase search (single axis) ----------
+
+// Shared node budget (per cube). Every DFS node increments used.
+function makeBudget(cap) { return { used: 0, cap }; }
+
+// Phase 1: IDA* collecting up to maxSolutions solutions with minDepth <= d1 <= maxDepth.
+// Move pruning: never the same face twice; after a move on the second face of an
+// opposite pair (D/L/B), the first face of the pair is excluded (commutation symmetry).
+function phase1Collect(cube, maxSolutions, minDepth, maxDepth, budget) {
+  const t0 = twistOf(cube), f0 = flipOf(cube), s0 = sliceOf(cube);
+  const h0 = h1FromCoords(t0, f0, s0);
+  const solutions = [];
+  let aborted = false;
+  const startLimit = Math.max(minDepth, h0);
+  for (let limit = startLimit; limit <= maxDepth && solutions.length < maxSolutions && !aborted; limit++) {
+    const path = [];
+    dfs(t0, f0, s0, 0, limit, 6, path);
+  }
+  function dfs(t, f, s, depth, limit, lastFace, path) {
+    if (aborted || solutions.length >= maxSolutions) return;
+    budget.used++;
+    if (budget.used >= budget.cap) { aborted = true; return; }
+    const h = h1FromCoords(t, f, s);
+    if (depth + h > limit) return;
+    if (depth === limit) {
+      if (h === 0) solutions.push([...path]);
+      return;
+    }
+    for (let face = 0; face < 6; face++) {
+      if (face === lastFace) continue;
+      if (lastFace !== 6 && lastFace >= 3 && face === lastFace - 3) continue;
+      for (let k = 0; k < 3; k++) {
+        const m = face * 3 + k;
+        path.push(m);
+        dfs(TW_MV[t * 18 + m], FL_MV[f * 18 + m], SL_MV[s * 18 + m], depth + 1, limit, face, path);
+        path.pop();
+        if (aborted || solutions.length >= maxSolutions) return;
+      }
+    }
+  }
+  return { solutions, aborted };
+}
+
+// Phase 2: IDA* for the shortest phase-2 solution of a G1 state.
+// localCap = max nodes for this call; budget = shared per-cube budget.
+function phase2Solve(g1, budget, localCap) {
+  const cp0 = cpermOf(g1), ep0 = epermOf(g1), sp0 = spermOf(g1);
+  const h0 = h2FromCoords(cp0, ep0, sp0);
+  let found = null;
+  let aborted = false;
+  const startUsed = budget.used;
+  for (let limit = h0; limit <= 22 && !found && !aborted; limit++) {
+    const path = [];
+    dfs(cp0, ep0, sp0, 0, limit, 6, path);
+  }
+  function dfs(cp, ep, sp, depth, limit, lastFace, path) {
+    if (aborted || found) return;
+    budget.used++;
+    if (budget.used >= budget.cap || budget.used - startUsed > localCap) { aborted = true; return; }
+    const h = h2FromCoords(cp, ep, sp);
+    if (depth + h > limit) return;
+    if (depth === limit) {
+      if (h === 0) found = [...path];
+      return;
+    }
+    for (let mi = 0; mi < 10; mi++) {
+      const m = MOVES2[mi];
+      const face = (m / 3) | 0;
+      if (face === lastFace) continue;
+      if (lastFace !== 6 && lastFace >= 3 && face === lastFace - 3) continue;
+      path.push(m);
+      dfs(CP_MV[cp * 10 + mi], EP_MV[ep * 10 + mi], SP_MV[sp * 10 + mi], depth + 1, limit, face, path);
+      path.pop();
+      if (aborted || found) return;
+    }
+  }
+  return { moves: found, aborted };
+}
+
+// Solve one cube (single axis): phase 1 (d1<=12, up to 300) + phase 2 per
+// candidate (sorted by d1+h2, 1.2M nodes each, 8M nodes per cube); if the best
+// total is null or >19, a second pass at d1=13 (up to 60 candidates).
+function solveCube(cube) {
+  const budget = makeBudget(8000000);
+  let best = null;
+  const tryCandidates = (solutions) => {
+    const cands = solutions.map((moves) => {
+      const g1 = applySeq(cube, moves);
+      return { moves, g1, d1: moves.length, h2: h2(g1) };
+    });
+    cands.sort((a, b) => (a.d1 + a.h2) - (b.d1 + b.h2));
+    for (const cand of cands) {
+      if (best && cand.d1 + cand.h2 >= best.total) break;
+      if (budget.used >= budget.cap) break;
+      const p2 = phase2Solve(cand.g1, budget, 1200000);
+      if (p2.moves) {
+        const total = cand.d1 + p2.moves.length;
+        if (!best || total < best.total) best = { moves: [...cand.moves, ...p2.moves], total };
+      }
+    }
+  };
+  const p1 = phase1Collect(cube, 300, 0, 12, budget);
+  tryCandidates(p1.solutions);
+  if ((!best || best.total > 19) && budget.used < budget.cap) {
+    const p1b = phase1Collect(cube, 60, 13, 13, budget);
+    tryCandidates(p1b.solutions);
+  }
+  if (best && !isSolved(applySeq(cube, best.moves))) {
+    console.error('solveCube: replay verification failed, discarding solution');
+    return null;
+  }
+  return best;
+}
+
+// ---------- main: single-axis entry point ----------
+// Reads $MAKEFUN_INPUT_DIR/<id>/cube.txt, writes $MAKEFUN_OUTPUT_DIR/<id>/solution.txt.
+function main() {
+  const ids = readdirSync(IN, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  for (const id of ids) {
+    let cubeTxt;
+    try {
+      cubeTxt = readFileSync(join(IN, id, 'cube.txt'), 'utf8').trim();
+    } catch {
+      continue;
+    }
+    const cube = fromFacelets(cubeTxt);
+    let out = '';
+    if (cube) {
+      const best = solveCube(cube);
+      if (best) out = best.moves.map(MN).join(' ');
+      else console.error(`no solution for ${id}`);
+    } else {
+      console.error(`invalid cube.txt for ${id}`);
+    }
+    mkdirSync(join(OUT, id), { recursive: true });
+    writeFileSync(join(OUT, id, 'solution.txt'), out);
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+
+export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube, MOVES2, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, cornerParity, edgeParity, cUOf, c12Of, u2dOf, u2fOf, h1, h2, h1FromCoords, h2FromCoords, TW_SL, FL_SL, PR_CP, PR_EP, PR_SP, SP_CP, SP_EP, TW_MV, FL_MV, SL_MV, CP_MV, EP_MV, SP_MV, cubeFromTwist, cubeFromFlip, cubeFromSlice, cubeFromCperm, cubeFromEperm, cubeFromSperm, cubeFromC12, solveCube, phase1Collect, phase2Solve };
