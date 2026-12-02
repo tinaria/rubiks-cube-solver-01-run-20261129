@@ -189,4 +189,270 @@ function inverseCube(cube) {
   return { cp, co, ep, eo };
 }
 
-export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube };
+// ---------- Part 2: coordinates, coordinate move tables, pruning tables ----------
+
+// Combinatorics: factorials, binomials, Lehmer codes, colex combination indices.
+const FACT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880, 3628800, 39916800];
+const CNK = [];
+for (let n = 0; n <= 12; n++) {
+  CNK.push(new Array(13).fill(0));
+  for (let k = 0; k <= n; k++) CNK[n][k] = (k === 0 || k === n) ? 1 : CNK[n - 1][k - 1] + CNK[n - 1][k];
+}
+function permIndex(arr) {
+  let idx = 0;
+  const n = arr.length;
+  for (let i = 0; i < n; i++) {
+    let c = 0;
+    for (let j = i + 1; j < n; j++) if (arr[j] < arr[i]) c++;
+    idx = idx * (n - i) + c;
+  }
+  return idx;
+}
+function permFromIndex(idx, n) {
+  const items = [];
+  for (let i = 0; i < n; i++) items.push(i);
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const f = FACT[n - 1 - i];
+    const q = (idx / f) | 0;
+    idx -= q * f;
+    out[i] = items.splice(q, 1)[0];
+  }
+  return out;
+}
+function combIndex(pos) {
+  let idx = 0;
+  for (let i = 0; i < pos.length; i++) idx += CNK[pos[i]][i + 1];
+  return idx;
+}
+function combFromIndex(idx, k, n) {
+  const out = new Array(k);
+  let x = n - 1;
+  for (let i = k - 1; i >= 0; i--) {
+    while (CNK[x][i + 1] > idx) x--;
+    out[i] = x;
+    idx -= CNK[x][i + 1];
+    x--;
+  }
+  return out;
+}
+
+// ---------- Coordinates (Kociemba) ----------
+function twistOf(c) {
+  let t = 0;
+  for (let i = 6; i >= 0; i--) t = t * 3 + c.co[i];
+  return t;
+}
+function flipOf(c) {
+  let f = 0;
+  for (let i = 10; i >= 0; i--) f = f * 2 + c.eo[i];
+  return f;
+}
+function sliceOf(c) {
+  const pos = [];
+  for (let p = 0; p < 12; p++) if (c.ep[p] >= 8) pos.push(p);
+  return combIndex(pos);
+}
+function cpermOf(c) { return permIndex(c.cp); }
+function epermOf(c) { return permIndex(c.ep.slice(0, 8)); } // UD edges; valid in G1
+function spermOf(c) { return permIndex(c.ep.slice(8, 12).map((e) => e - 8)); }
+function cornerParity(c) {
+  let inv = 0;
+  for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) if (c.cp[j] < c.cp[i]) inv++;
+  return inv & 1;
+}
+function edgeParity(c) {
+  let inv = 0;
+  for (let i = 0; i < 12; i++) for (let j = i + 1; j < 12; j++) if (c.ep[j] < c.ep[i]) inv++;
+  return inv & 1;
+}
+// Corner U-side arrangement: U-perm (24) * 70 + combination of cubies in U (70).
+function cUOf(c) {
+  const uCubies = [];
+  for (let p = 0; p < 4; p++) uCubies.push(c.cp[p]);
+  const sorted = [...uCubies].sort((a, b) => a - b);
+  const rel = uCubies.map((v) => sorted.indexOf(v));
+  return permIndex(rel) * 70 + combIndex(sorted);
+}
+function dCornerParity(c) {
+  const dCubies = [];
+  for (let p = 4; p < 8; p++) dCubies.push(c.cp[p]);
+  const sorted = [...dCubies].sort((a, b) => a - b);
+  const rel = dCubies.map((v) => sorted.indexOf(v));
+  let inv = 0;
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) if (rel[j] < rel[i]) inv++;
+  return inv & 1;
+}
+// C1/C2 combined coordinate: corner U-side arrangement (24*70) x D-parity (2).
+function c12Of(c) { return cUOf(c) * 2 + dCornerParity(c); }
+// Edge U/D-side arrangements: U-perm (24) * 70 + combination of UD edges in U / in D.
+function u2dOf(c) {
+  const uEdges = [];
+  for (let p = 0; p < 4; p++) uEdges.push(c.ep[p]);
+  const sorted = [...uEdges].sort((a, b) => a - b);
+  const rel = uEdges.map((v) => sorted.indexOf(v));
+  return permIndex(rel) * 70 + combIndex(sorted);
+}
+function u2fOf(c) {
+  const dEdges = [];
+  for (let p = 4; p < 8; p++) dEdges.push(c.ep[p]);
+  const sorted = [...dEdges].sort((a, b) => a - b);
+  const rel = dEdges.map((v) => sorted.indexOf(v));
+  return permIndex(rel) * 70 + combIndex(sorted);
+}
+
+// ---------- Representative cubes (one per coordinate value) ----------
+function baseCube() {
+  return { cp: [0, 1, 2, 3, 4, 5, 6, 7], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+}
+function cubeFromTwist(t) {
+  const c = baseCube();
+  let sum = 0;
+  for (let i = 0; i < 7; i++) { c.co[i] = t % 3; sum += c.co[i]; t = (t / 3) | 0; }
+  c.co[7] = (3 - (sum % 3)) % 3;
+  return c;
+}
+function cubeFromFlip(f) {
+  const c = baseCube();
+  let sum = 0;
+  for (let i = 0; i < 11; i++) { c.eo[i] = f % 2; sum += c.eo[i]; f = (f / 2) | 0; }
+  c.eo[11] = sum % 2;
+  return c;
+}
+function cubeFromSlice(s) {
+  const c = baseCube();
+  const pos = combFromIndex(s, 4, 12);
+  const sliceSet = new Set(pos);
+  let ui = 0, si = 0;
+  for (let p = 0; p < 12; p++) {
+    if (sliceSet.has(p)) c.ep[p] = 8 + si++;
+    else c.ep[p] = ui++;
+  }
+  return c;
+}
+function cubeFromCperm(v) {
+  const c = baseCube();
+  c.cp = permFromIndex(v, 8);
+  return c;
+}
+function cubeFromEperm(v) {
+  const c = baseCube();
+  const ud = permFromIndex(v, 8);
+  for (let p = 0; p < 8; p++) c.ep[p] = ud[p];
+  return c;
+}
+function cubeFromSperm(v) {
+  const c = baseCube();
+  const sp = permFromIndex(v, 4);
+  for (let p = 0; p < 4; p++) c.ep[8 + p] = 8 + sp[p];
+  return c;
+}
+function cubeFromC12(x) {
+  const c = baseCube();
+  const cU = (x / 2) | 0, dPar = x % 2;
+  const uPerm = (cU / 70) | 0, comb = cU % 70;
+  const uCubies = combFromIndex(comb, 4, 8);
+  const uOrder = permFromIndex(uPerm, 4);
+  for (let p = 0; p < 4; p++) c.cp[p] = uCubies[uOrder[p]];
+  const uSet = new Set(uCubies);
+  const dCubies = [];
+  for (let q = 0; q < 8; q++) if (!uSet.has(q)) dCubies.push(q);
+  const dOrder = dPar === 1 ? [1, 0, 2, 3] : [0, 1, 2, 3];
+  for (let p = 0; p < 4; p++) c.cp[4 + p] = dCubies[dOrder[p]];
+  return c;
+}
+
+// ---------- Coordinate move tables ----------
+const ALL18 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const MOVES2 = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16]; // U,U2,U',R2,D,D2,D',L2,F2,B2
+function buildCoordMove(size, repFn, coordFn, moves) {
+  const table = new Uint16Array(size * moves.length);
+  for (let v = 0; v < size; v++) {
+    const cube = repFn(v);
+    for (let mi = 0; mi < moves.length; mi++) table[v * moves.length + mi] = coordFn(applyMove(cube, moves[mi]));
+  }
+  return table;
+}
+const TW_MV = buildCoordMove(2187, cubeFromTwist, twistOf, ALL18);
+const FL_MV = buildCoordMove(2048, cubeFromFlip, flipOf, ALL18);
+const SL_MV = buildCoordMove(495, cubeFromSlice, sliceOf, ALL18);
+const CP_MV = buildCoordMove(40320, cubeFromCperm, cpermOf, MOVES2);
+const EP_MV = buildCoordMove(40320, cubeFromEperm, epermOf, MOVES2);
+const SP_MV = buildCoordMove(24, cubeFromSperm, spermOf, MOVES2);
+const C12_MV = buildCoordMove(3360, cubeFromC12, c12Of, MOVES2);
+
+// ---------- BFS pruning tables ----------
+function bfsFlat(size, nMoves, moveTable, start = 0) {
+  const table = new Uint8Array(size).fill(255);
+  const queue = new Int32Array(size);
+  table[start] = 0;
+  queue[0] = start;
+  let head = 0, tail = 1, maxDepth = 0;
+  while (head < tail) {
+    const cur = queue[head++];
+    const nd = table[cur] + 1;
+    const base = cur * nMoves;
+    for (let mi = 0; mi < nMoves; mi++) {
+      const nxt = moveTable[base + mi];
+      if (table[nxt] === 255) {
+        table[nxt] = nd;
+        if (nd > maxDepth) maxDepth = nd;
+        queue[tail++] = nxt;
+      }
+    }
+  }
+  return { table, maxDepth, filled: tail };
+}
+function bfsPair(sizeA, sizeB, nMoves, moveA, moveB, start = 0) {
+  const size = sizeA * sizeB;
+  const table = new Uint8Array(size).fill(255);
+  const queue = new Int32Array(size);
+  table[start] = 0;
+  queue[0] = start;
+  let head = 0, tail = 1, maxDepth = 0;
+  while (head < tail) {
+    const cur = queue[head++];
+    const nd = table[cur] + 1;
+    const a = (cur / sizeB) | 0, b = cur % sizeB;
+    const baseA = a * nMoves, baseB = b * nMoves;
+    for (let mi = 0; mi < nMoves; mi++) {
+      const nxt = moveA[baseA + mi] * sizeB + moveB[baseB + mi];
+      if (table[nxt] === 255) {
+        table[nxt] = nd;
+        if (nd > maxDepth) maxDepth = nd;
+        queue[tail++] = nxt;
+      }
+    }
+  }
+  return { table, maxDepth, filled: tail };
+}
+// Solved state's slice coordinate is 494 (slice edges at positions 8..11), so the
+// (twist, slice) / (flip, slice) BFS must start at index 494, not 0.
+const TW_SL = bfsPair(2187, 495, 18, TW_MV, SL_MV, 494);
+const FL_SL = bfsPair(2048, 495, 18, FL_MV, SL_MV, 494);
+const PR_CP = bfsFlat(40320, 10, CP_MV);
+const PR_EP = bfsFlat(40320, 10, EP_MV);
+const PR_SP = bfsFlat(24, 10, SP_MV);
+const PR_C12 = bfsFlat(3360, 10, C12_MV);
+const SP_CP = bfsPair(24, 40320, 10, SP_MV, CP_MV);
+const SP_EP = bfsPair(24, 40320, 10, SP_MV, EP_MV);
+
+// ---------- Heuristics (admissible lower bounds) ----------
+function h1FromCoords(t, f, s) {
+  const a = TW_SL.table[t * 495 + s];
+  const b = FL_SL.table[f * 495 + s];
+  return a > b ? a : b;
+}
+function h2FromCoords(cp, ep, sp, c12) {
+  let h = PR_CP.table[cp];
+  const e = PR_EP.table[ep]; if (e > h) h = e;
+  const s = PR_SP.table[sp]; if (s > h) h = s;
+  const c = PR_C12.table[c12]; if (c > h) h = c;
+  const sc = SP_CP.table[sp * 40320 + cp]; if (sc > h) h = sc;
+  const se = SP_EP.table[sp * 40320 + ep]; if (se > h) h = se;
+  return h;
+}
+function h1(cube) { return h1FromCoords(twistOf(cube), flipOf(cube), sliceOf(cube)); }
+function h2(cube) { return h2FromCoords(cpermOf(cube), epermOf(cube), spermOf(cube), c12Of(cube)); }
+
+export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube, MOVES2, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, cornerParity, edgeParity, cUOf, c12Of, u2dOf, u2fOf, h1, h2, h1FromCoords, h2FromCoords, TW_SL, FL_SL, PR_CP, PR_EP, PR_SP, PR_C12, SP_CP, SP_EP, TW_MV, FL_MV, SL_MV, CP_MV, EP_MV, SP_MV, C12_MV, cubeFromTwist, cubeFromFlip, cubeFromSlice, cubeFromCperm, cubeFromEperm, cubeFromSperm, cubeFromC12 };
