@@ -73,4 +73,4 @@ multi-axis solutions replay-verify on the original cubes.
 
 Determinism verified: two runs on the practice set are byte-identical
 (grade-local L1 regrade reproduced byte for byte).
-Repo size ~209 KB (limit 1 MiB); code size 33,395 bytes over 4 files.
+Repo size ~238 KB (limit 1 MiB); code size 33,233 bytes over 4 files.
