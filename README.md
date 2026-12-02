@@ -10,9 +10,9 @@ two-phase algorithm from scratch: cubie model, orientation/permutation
 coordinates, move tables and pruning tables built at runtime, IDA* search
 in both phases, with a fixed node budget per cube (never the wall clock).
 v3 adds a multi-axis wrapper: each cube is solved in three orientations
-(identity UD, F→U, R→U), keeping the shortest solution that replay-verifies
-on the original cube. (Solving the inverse cube per axis was verified
-during development but is disabled in this build for wall margin.)
+(identity UD, F→U, R→U) and also from its inverse cube per orientation
+(6 draws total), keeping the shortest solution that replay-verifies
+on the original cube.
 
 ## How it works
 
@@ -36,9 +36,8 @@ during development but is disabled in this build for wall margin.)
 - **Multi-axis**: the cube is rotated to two further axes (old F face
   becomes U, old R face becomes U) by a facelet permutation plus a color
   relabel, solved there, and the moves are mapped back through the
-  inverse rotation. Solving the inverse cube the same way per axis
-  (6 draws total) was verified during development but is disabled in this
-  build for wall margin, so this build uses 3 draws per cube.
+  inverse rotation. The inverse cube is solved the same way per axis
+  (6 draws total); inverting that solution gives another candidate.
   Every candidate is replay-verified on the original cube; only
   candidates that reach solved count.
 - **Strategy**: stage 1 collects up to 300 phase-1 solutions (d1 ≤ 12),
@@ -63,14 +62,13 @@ moves). Two runs produce byte-identical output.
 
 | | this entry (v3) | v2 (submitted) | house baseline two-phase 1.0.0 |
 |---|---|---|---|
-| score | **645,426** | 625,807 | 564,967 |
-| moves (i001–i010) | 16, 21, 21, 21, 19, 20, 20, 19, 21, 21 (avg 19.9) | 16, 21, 22, 21, 20, 20, 22, 19, 22, 21 (avg 20.4) | 21, 22, 22, 22, 22, 22, 22, 22, 22, 21 (avg 21.8) |
-| wall time (10 cubes) | ~17.5 s (grade-local, slowest of 2 runs; inside a third of the 60 s budget) | ~5 s | ~4 s |
+| score | **651,905** | 625,807 | 564,967 |
+| moves (i001–i010) | 16, 21, 21, 21, 18, 20, 20, 19, 21, 21 (avg 19.8) | 16, 21, 22, 21, 20, 20, 22, 19, 22, 21 (avg 20.4) | 21, 22, 22, 22, 22, 22, 22, 22, 22, 21 (avg 21.8) |
+| wall time (10 cubes) | ~34 s (grade-local, slowest of 2 runs; 56-57% of the 60 s budget) | ~5 s | ~4 s |
 | answered | 10/10 | 10/10 | 10/10 |
 
 5 of 10 cubes improve via a rotated orientation (i002, i003, i005, i007,
-i009). The inverse stretch would improve 1 more (i005 19 → 18) but is
-disabled in this build for wall margin. All 10
+i009); 1 more improves via the inverse stretch (i005 19 → 18). All 10
 multi-axis solutions replay-verify on the original cubes.
 
 Determinism verified: two runs on the practice set are byte-identical

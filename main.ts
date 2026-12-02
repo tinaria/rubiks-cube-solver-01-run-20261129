@@ -656,10 +656,10 @@ function solveCubeMulti(cube, useInverse = false) {
 }
 
 // Inverse stretch: verified 2 Dec on all 10 practice cubes (1 cube improved,
-// i005 19 -> 18 moves) but DISABLED in this build for wall margin.
-// This build solves each cube in 3 orientations only; measured practice
-// score 645,426, wall ~17.5 s of the 60 s budget.
-const USE_INVERSE_STRETCH = false;
+// i005 19 -> 18 moves). ENABLED in this build: each cube is solved in
+// 3 orientations plus its inverse per orientation (6 draws total).
+// Measured practice score 651,905, wall ~34 s of the 60 s budget.
+const USE_INVERSE_STRETCH = true;
 
 // ---------- main: single-axis entry point ----------
 // Reads $MAKEFUN_INPUT_DIR/<id>/cube.txt, writes $MAKEFUN_OUTPUT_DIR/<id>/solution.txt.
