@@ -571,6 +571,95 @@ function solveCube(cube) {
   return best;
 }
 
+// ---------- Part 4: multi-axis wrapper ----------
+const FACE_NORMALS = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
+function faceWithNormal(n) {
+  for (let f = 0; f < 6; f++) {
+    const nn = FACE_NORMALS[f];
+    if (nn[0] === n[0] && nn[1] === n[1] && nn[2] === n[2]) return f;
+  }
+  return -1;
+}
+// Build a cube rotation from its inverse rotation function rotInv.
+// perm[j] = original facelet providing the sticker for rotated facelet j.
+// faceMap[f] = original face for rotated face f (same amount, same turn sense).
+// relabel[c] = the label a sticker of color c gets in the rotated frame
+// (the faces are renamed by the rotation, so colors must be relabelled for
+// fromFacelets to accept the rotated string).
+function makeRotation(rotInv) {
+  const perm = new Array(54);
+  for (let j = 0; j < 54; j++) {
+    const g = GEOM[j];
+    const p2 = rotInv(g.p[0], g.p[1], g.p[2]);
+    const n2 = rotInv(g.n[0], g.n[1], g.n[2]);
+    perm[j] = GEOM_KEY.get(p2.join(',') + '|' + n2.join(','));
+  }
+  const faceMap = new Array(6);
+  for (let f = 0; f < 6; f++) {
+    const n = rotInv(FACE_NORMALS[f][0], FACE_NORMALS[f][1], FACE_NORMALS[f][2]);
+    faceMap[f] = faceWithNormal(n);
+  }
+  // forwardMap[original face] = rotated face (inverse of faceMap).
+  const forwardMap = new Array(6);
+  for (let f = 0; f < 6; f++) forwardMap[faceMap[f]] = f;
+  const relabel = {};
+  for (let f = 0; f < 6; f++) relabel[FACES[f]] = FACES[forwardMap[f]];
+  return { perm, faceMap, relabel };
+}
+// Orientation 1: rotate about the x-axis (R-L) so old F becomes new U.
+//   R1(x,y,z) = (x,z,-y); inverse R1^{-1}(x,y,z) = (x,-z,y).
+// Orientation 2: rotate about the z-axis (F-B) so old R becomes new U.
+//   R2(x,y,z) = (-y,x,z); inverse R2^{-1}(x,y,z) = (y,-x,z).
+const ROT1 = makeRotation((x, y, z) => [x, -z, y]);
+const ROT2 = makeRotation((x, y, z) => [y, -x, z]);
+const ROT0 = { perm: Array.from({ length: 54 }, (_, i) => i), faceMap: [0, 1, 2, 3, 4, 5], relabel: { U: 'U', R: 'R', F: 'F', D: 'D', L: 'L', B: 'B' } };
+
+function rotateFacelets(s, rot) {
+  const out = new Array(54);
+  for (let j = 0; j < 54; j++) out[j] = rot.relabel[s[rot.perm[j]]];
+  return out.join('');
+}
+function mapMovesBack(moves, faceMap) {
+  return moves.map((m) => faceMap[(m / 3) | 0] * 3 + (m % 3));
+}
+function invertMoves(moves) {
+  const out = [];
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const m = moves[i], f = (m / 3) | 0, k = m % 3;
+    out.push(f * 3 + (k === 0 ? 2 : k === 1 ? 1 : 0));
+  }
+  return out;
+}
+
+// Solve one cube in 3 orientations; keep the shortest replay-verified solution.
+// If useInverse, also solve the inverse cube per orientation (6 draws total).
+// A candidate only counts if its mapped-back moves solve the ORIGINAL cube.
+function solveCubeMulti(cube, useInverse = false) {
+  let best = null;
+  const consider = (moves) => {
+    if (moves && isSolved(applySeq(cube, moves))) {
+      if (!best || moves.length < best.moves.length) best = { moves, total: moves.length };
+    }
+  };
+  for (const ori of [ROT0, ROT1, ROT2]) {
+    const rotFaces = rotateFacelets(cubieToFacelets(cube), ori);
+    const rotCube = fromFacelets(rotFaces);
+    if (!rotCube) continue;
+    const sol = solveCube(rotCube);
+    if (sol) consider(mapMovesBack(sol.moves, ori.faceMap));
+    if (useInverse) {
+      const solInv = solveCube(inverseCube(rotCube));
+      if (solInv) consider(mapMovesBack(invertMoves(solInv.moves), ori.faceMap));
+    }
+  }
+  return best;
+}
+
+// Inverse stretch: verified 2 Dec on all 10 practice cubes (test-inverse.mjs):
+// all 10 replay-verified, 1 cube improved (i005 19 -> 18 moves), total 198 vs 199.
+// Wall ~34 s for 10 cubes, inside the 60 s budget.
+const USE_INVERSE_STRETCH = true;
+
 // ---------- main: single-axis entry point ----------
 // Reads $MAKEFUN_INPUT_DIR/<id>/cube.txt, writes $MAKEFUN_OUTPUT_DIR/<id>/solution.txt.
 function main() {
@@ -585,7 +674,7 @@ function main() {
     const cube = fromFacelets(cubeTxt);
     let out = '';
     if (cube) {
-      const best = solveCube(cube);
+      const best = solveCubeMulti(cube, USE_INVERSE_STRETCH);
       if (best) out = best.moves.map(MN).join(' ');
       else console.error(`no solution for ${id}`);
     } else {
@@ -597,4 +686,4 @@ function main() {
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
 
-export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube, MOVES2, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, cornerParity, edgeParity, cUOf, c12Of, u2dOf, u2fOf, h1, h2, h1FromCoords, h2FromCoords, TW_SL, FL_SL, PR_CP, PR_EP, PR_SP, SP_CP, SP_EP, TW_MV, FL_MV, SL_MV, CP_MV, EP_MV, SP_MV, cubeFromTwist, cubeFromFlip, cubeFromSlice, cubeFromCperm, cubeFromEperm, cubeFromSperm, cubeFromC12, solveCube, phase1Collect, phase2Solve };
+export { MN, CP, CO, EP, EO, CP18, CO18, EP18, EO18, fromFacelets, cubieToFacelets, applyMove, applySeq, isSolved, inverseCube, MOVES2, twistOf, flipOf, sliceOf, cpermOf, epermOf, spermOf, cornerParity, edgeParity, cUOf, c12Of, u2dOf, u2fOf, h1, h2, h1FromCoords, h2FromCoords, TW_SL, FL_SL, PR_CP, PR_EP, PR_SP, SP_CP, SP_EP, TW_MV, FL_MV, SL_MV, CP_MV, EP_MV, SP_MV, cubeFromTwist, cubeFromFlip, cubeFromSlice, cubeFromCperm, cubeFromEperm, cubeFromSperm, cubeFromC12, solveCube, phase1Collect, phase2Solve, solveCubeMulti, rotateFacelets, mapMovesBack, invertMoves, makeRotation, ROT0, ROT1, ROT2 };
