@@ -655,9 +655,10 @@ function solveCubeMulti(cube, useInverse = false) {
   return best;
 }
 
-// Inverse stretch: verified 2 Dec on all 10 practice cubes (test-inverse.mjs):
-// all 10 replay-verified, 1 cube improved (i005 19 -> 18 moves), total 198 vs 199.
-// Wall ~34 s for 10 cubes, inside the 60 s budget.
+// Inverse stretch: verified 2 Dec on all 10 practice cubes (1 cube improved,
+// i005 19 -> 18 moves) but DISABLED in this build for wall margin.
+// This build solves each cube in 3 orientations only; measured practice
+// score 645,426, wall ~17.5 s of the 60 s budget.
 const USE_INVERSE_STRETCH = false;
 
 // ---------- main: single-axis entry point ----------
